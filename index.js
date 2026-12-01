@@ -1,21 +1,39 @@
+
 const express = require("express");
 const axios = require("axios");
 
 const app = express();
 app.use(express.json());
 
-const WHATSAPP_TOKEN =
-  process.env.WHATSAPP_TOKEN ||
-  "EAAYDeDDxuSQBTM6yvK2jv0SUwR8AsicXtD00Gn0VeW7eZCwVGKPKAxV7kh72EOTdmtcxlQqgMRZCOssEKBIUukHWg4bz2ZB8YSD3SbXnOMsEPvRUAzQMWlrbLQg3pZAsDmOwiuZBAIR6YqsLAdNWMa9JjZCmpzwgDZBPh8pbNZBgahyCWXEhDdBqMx8kOpawsb1xRziSaZBZBZCq8KhPtwowFyJrI82bRoslZCfztr41VDZAE1Mp3lhZBhdsXGQg7F4I1PwZBkLnUTD75wTjKuTZAvZBKIXxT";
+// ==================================
+// ENVIRONMENT VARIABLES
+// ==================================
 
-const PHONE_NUMBER_ID =
-  process.env.PHONE_NUMBER_ID || "1484949561365082";
-
+const WHATSAPP_TOKEN = process.env.WHATSAPP_TOKEN;
+const PHONE_NUMBER_ID = process.env.PHONE_NUMBER_ID;
 const VERIFY_TOKEN = process.env.VERIFY_TOKEN || "narrow_group_123";
+
+const API_VERSION = "v21.0";
 const CONTACT_PHONE = "919117954871";
+
+const GRAPH_URL =
+  `https://graph.facebook.com/${API_VERSION}/${PHONE_NUMBER_ID}/messages`;
 
 const SHARED_IMAGE =
   "https://plain-apac-prod-public.komododecks.com/202611/30/Mni4FFZU9vhyJ7dDQDs8/image.jpg";
+
+// ==================================
+// CONFIGURATION CHECK
+// ==================================
+
+if (!WHATSAPP_TOKEN || !PHONE_NUMBER_ID) {
+  console.error("Missing WhatsApp environment variables!");
+  process.exit(1);
+}
+
+// ==================================
+// PRODUCT CATALOGUE
+// ==================================
 
 const CATALOG = {
   cat_sofa: [
@@ -27,6 +45,7 @@ const CATALOG = {
       website: "https://narrowgroup.in/sofa"
     }
   ],
+
   cat_bed: [
     {
       title: "King Size Storage Bed",
@@ -36,6 +55,7 @@ const CATALOG = {
       website: "https://narrowgroup.in/bed"
     }
   ],
+
   cat_chair: [
     {
       title: "Comfort Chair",
@@ -47,9 +67,50 @@ const CATALOG = {
   ]
 };
 
+// ==================================
+// SEND WHATSAPP MESSAGE
+// ==================================
+
+async function sendWhatsApp(payload) {
+  try {
+    const response = await axios.post(
+      GRAPH_URL,
+      payload,
+      {
+        headers: {
+          Authorization: `Bearer ${WHATSAPP_TOKEN}`,
+          "Content-Type": "application/json"
+        },
+        timeout: 20000
+      }
+    );
+
+    console.log("MESSAGE SENT:", response.data);
+    return response.data;
+
+  } catch (error) {
+    console.error(
+      "WHATSAPP API ERROR:",
+      JSON.stringify(error.response?.data || error.message)
+    );
+
+    throw error;
+  }
+}
+
+// ==================================
+// HOME ROUTE
+// ==================================
+
 app.get("/", (req, res) => {
-  res.status(200).send("Narrow Group WhatsApp Bot Server is running.");
+  res.status(200).send(
+    "Narrow Group WhatsApp Bot is running!"
+  );
 });
+
+// ==================================
+// WEBHOOK VERIFICATION
+// ==================================
 
 app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
@@ -57,113 +118,209 @@ app.get("/webhook", (req, res) => {
   const challenge = req.query["hub.challenge"];
 
   if (mode === "subscribe" && token === VERIFY_TOKEN) {
+    console.log("WEBHOOK VERIFIED!");
     return res.status(200).send(challenge);
   }
+
+  console.log("Webhook verification failed");
   return res.sendStatus(403);
 });
 
-app.post("/webhook", async (req, res) => {
-  try {
-    console.log("Incoming webhook:", JSON.stringify(req.body));
+// ==================================
+// INCOMING WEBHOOK
+// ==================================
 
-    const message =
-      req.body?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
-    if (!message) return res.sendStatus(200);
+app.post("/webhook", (req, res) => {
+
+  // Immediately acknowledge Meta
+  res.sendStatus(200);
+
+  processIncomingMessage(req.body).catch(error => {
+    console.error(
+      "MESSAGE PROCESSING ERROR:",
+      error.response?.data || error.message
+    );
+  });
+});
+
+// ==================================
+// PROCESS INCOMING MESSAGE
+// ==================================
+
+async function processIncomingMessage(body) {
+
+  console.log("INCOMING WEBHOOK:", JSON.stringify(body));
+
+  const value =
+    body?.entry?.[0]?.changes?.[0]?.value;
+
+  const messages = value?.messages || [];
+
+  if (messages.length === 0) {
+    console.log("Webhook contains no customer messages.");
+    return;
+  }
+
+  for (const message of messages) {
 
     const from = message.from;
 
+    // TEXT MESSAGE
     if (message.type === "text") {
-      const text = (message.text?.body || "").trim().toLowerCase();
-      if (["hi", "hello", "namaste", "menu"].includes(text)) {
+
+      const text = (message.text?.body || "")
+        .trim()
+        .toLowerCase();
+
+      console.log("CUSTOMER MESSAGE:", text);
+
+      if (
+        ["hi", "hello", "namaste", "menu", "start"].includes(text)
+      ) {
         await sendWelcome(from);
+      } else {
+        await sendWhatsApp({
+          messaging_product: "whatsapp",
+          to: from,
+          type: "text",
+          text: {
+            body:
+              "Namaste! Welcome to Narrow Group. 😊\n\n" +
+              "Catalogue dekhne ke liye HI ya MENU bhejiye."
+          }
+        });
       }
-    } else if (message.type === "interactive") {
-      const buttonId = message.interactive?.button_reply?.id;
-      console.log("Button clicked:", buttonId);
+    }
+
+    // BUTTON CLICK
+    else if (message.type === "interactive") {
+
+      const buttonId =
+        message.interactive?.button_reply?.id;
+
+      console.log("BUTTON CLICKED:", buttonId);
+
       if (CATALOG[buttonId]) {
         await sendCards(from, CATALOG[buttonId]);
       }
     }
-
-    res.sendStatus(200);
-  } catch (err) {
-    console.error(
-      "Webhook error:",
-      JSON.stringify(err?.response?.data || err.message)
-    );
-    res.sendStatus(200);
   }
-});
+}
+
+// ==================================
+// WELCOME MESSAGE
+// ==================================
 
 async function sendWelcome(to) {
-  const resp = await axios.post(
-    `https://graph.facebook.com/v21.0/${PHONE_NUMBER_ID}/messages`,
-    {
-      messaging_product: "whatsapp",
-      to,
-      type: "interactive",
-      interactive: {
-        type: "button",
-        header: { type: "text", text: "Narrow Group" },
-        body: {
-          text: "Namaste! Narrow Group mein aapka swagat hai.\nAap kya dekhna chahenge?"
-        },
-        action: {
-          buttons: [
-            { type: "reply", reply: { id: "cat_sofa", title: "Sofa" } },
-            { type: "reply", reply: { id: "cat_bed", title: "Bed" } },
-            { type: "reply", reply: { id: "cat_chair", title: "Chair" } }
-          ]
-        }
-      }
-    },
-    {
-      headers: {
-        Authorization: `Bearer ${WHATSAPP_TOKEN}`,
-        "Content-Type": "application/json"
-      }
-    }
-  );
-  console.log("Welcome sent:", JSON.stringify(resp.data));
-}
 
-async function sendCards(to, items) {
-  for (const item of items) {
-    const resp = await axios.post(
-      `https://graph.facebook.com/v21.0/${PHONE_NUMBER_ID}/messages`,
-      {
-        messaging_product: "whatsapp",
-        to,
-        type: "interactive",
-        interactive: {
-          type: "cta_url",
-          header: {
-            type: "image",
-            image: { link: item.image }
+  await sendWhatsApp({
+    messaging_product: "whatsapp",
+    to: to,
+    type: "interactive",
+
+    interactive: {
+      type: "button",
+
+      header: {
+        type: "text",
+        text: "Narrow Group"
+      },
+
+      body: {
+        text:
+          "Namaste! Narrow Group mein aapka swagat hai. 😊\n\n" +
+          "Aap kya dekhna chahenge?"
+      },
+
+      action: {
+        buttons: [
+          {
+            type: "reply",
+            reply: {
+              id: "cat_sofa",
+              title: "Sofa"
+            }
           },
-          body: {
-            text: `*${item.title}*\nCheck Price: *${item.price}*\n${item.desc}\nContact Us: https://wa.me/${CONTACT_PHONE}`
+          {
+            type: "reply",
+            reply: {
+              id: "cat_bed",
+              title: "Bed"
+            }
           },
-          footer: { text: "Narrow Group" },
-          action: {
-            name: "cta_url",
-            parameters: {
-              display_text: "View Website",
-              url: item.website
+          {
+            type: "reply",
+            reply: {
+              id: "cat_chair",
+              title: "Chair"
             }
           }
-        }
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${WHATSAPP_TOKEN}`,
-          "Content-Type": "application/json"
+        ]
+      }
+    }
+  });
+
+  console.log("WELCOME MESSAGE SENT TO:", to);
+}
+
+// ==================================
+// PRODUCT CATALOGUE CARDS
+// ==================================
+
+async function sendCards(to, items) {
+
+  for (const item of items) {
+
+    await sendWhatsApp({
+      messaging_product: "whatsapp",
+      to: to,
+      type: "interactive",
+
+      interactive: {
+        type: "cta_url",
+
+        header: {
+          type: "image",
+          image: {
+            link: item.image
+          }
+        },
+
+        body: {
+          text:
+            `*${item.title}*\n\n` +
+            `Check Price: *${item.price}*\n` +
+            `${item.desc}\n\n` +
+            `Contact Us: https://wa.me/${CONTACT_PHONE}`
+        },
+
+        footer: {
+          text: "Narrow Group"
+        },
+
+        action: {
+          name: "cta_url",
+          parameters: {
+            display_text: "View Website",
+            url: item.website
+          }
         }
       }
-    );
-    console.log("Card sent:", JSON.stringify(resp.data));
+    });
+
+    console.log("PRODUCT CARD SENT:", item.title);
   }
 }
 
+// ==================================
+// START SERVER
+// ==================================
+
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on ${PORT}`));
+
+app.listen(PORT, () => {
+  console.log("================================");
+  console.log("NARROW GROUP WHATSAPP BOT");
+  console.log("SERVER RUNNING ON PORT:", PORT);
+  console.log("================================");
+});
